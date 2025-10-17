@@ -1,0 +1,15 @@
+# CMake generated files
+build
+build-web
+_deps
+
+# IDEs
+.idea
+
+# OS generated files
+.DS_Store
+
+# Clangd cache
+.cache
+imgui.ini
+

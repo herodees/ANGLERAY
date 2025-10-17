@@ -1,0 +1,198 @@
+﻿cmake_minimum_required(VERSION 3.22)
+include(FetchContent)
+
+project(ANGLEVox
+    VERSION 0.1.0
+    DESCRIPTION "Raylib Engine using Angle for rendering"
+    HOMEPAGE_URL "https://github.com/herodees/finite"
+    LANGUAGES CXX
+)
+
+# set the output directory for built objects.
+# This makes sure that the dynamic library goes into the build directory automatically.
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/")
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/")
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+set(CMAKE_C_STANDARD 17)
+set(CMAKE_COMPILE_WARNING_AS_ERROR OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+
+set_property(GLOBAL PROPERTY USE_FOLDERS ON)
+# Define PROJECT_INCLUDE to be the path to the include directory of the project
+set(PROJECT_INCLUDE "${CMAKE_CURRENT_LIST_DIR}/src")
+set(PROJECT_ASSETS "${CMAKE_CURRENT_SOURCE_DIR}/assets/")
+
+if (APPLE)
+    set(ANGLE_DIR "${CMAKE_CURRENT_LIST_DIR}/external/angle/macos")
+endif()
+if (WIN32)
+    set(ANGLE_DIR "${CMAKE_CURRENT_LIST_DIR}/external/angle/win64")
+    set(ANGLE_INCLUDE_DIR "${CMAKE_CURRENT_LIST_DIR}/external/angle/include")
+    set(ANGLE_BIN_DIR "${ANGLE_DIR}/bin")
+    set(ANGLE_LIB_DIR "${ANGLE_DIR}/lib")
+endif()
+
+
+set(BUILD_SHARED_LIBS FALSE)
+set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE) # don't build the supplied examples
+set(BUILD_GAMES OFF CACHE BOOL "" FORCE) # don't build the supplied example games
+set(PLATFORM "Desktop" CACHE STRING "") # build Raylib for Desktop
+set(OPENGL_VERSION "ES 3.0" CACHE STRING "" FORCE) # build Raylib for OpenGL ES
+set(CUSTOMIZE_BUILD OFF CACHE BOOL "" FORCE) # build Raylib with custom frame control
+set(SUPPORT_CUSTOM_FRAME_CONTROL OFF CACHE BOOL "" FORCE) # build Raylib with custom frame control
+set(RLGL_SHOW_GL_DETAILS_INFO TRUE)
+FetchContent_Declare(
+        raylib
+        GIT_REPOSITORY https://github.com/raysan5/raylib.git
+        GIT_TAG master
+        GIT_SHALLOW TRUE
+        GIT_PROGRESS TRUE
+)
+FetchContent_MakeAvailable(raylib)
+
+# Use the same GLFW headers raylib was built with
+set(GLFW_VENDORED_INCLUDE "${raylib_SOURCE_DIR}/src/external/glfw/include")
+
+if (WIN32)
+    target_include_directories(raylib PRIVATE ${ANGLE_INCLUDE_DIR})
+endif()
+
+add_executable(${PROJECT_NAME})
+target_include_directories(${PROJECT_NAME} PRIVATE "${GLFW_VENDORED_INCLUDE}")
+
+add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/external/ocornut/imgui" imgui EXCLUDE_FROM_ALL)
+add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/external/raylib-extras/rlImGui" rlImGui EXCLUDE_FROM_ALL)
+target_include_directories(rlImGui PRIVATE "${GLFW_VENDORED_INCLUDE}")
+
+if (APPLE)
+  # Link required system frameworks for macOS
+  find_library(COCOA_LIBRARY Cocoa)
+  find_library(IOKIT_LIBRARY IOKit)
+  find_library(CORE_FOUNDATION_LIBRARY CoreFoundation)
+  find_library(CORE_VIDEO_LIBRARY CoreVideo)
+
+  target_include_directories(${PROJECT_NAME} PRIVATE ${PROJECT_INCLUDE})
+
+  find_library(ANGLE_GLESv2_DLL libGLESv2.dylib PATHS ${ANGLE_DIR})
+  find_library(ANGLE_EGL_DLL    libEGL.dylib    PATHS ${ANGLE_DIR})
+  if(NOT ANGLE_GLESv2_DLL OR NOT ANGLE_EGL_DLL)
+    message(FATAL_ERROR "ANGLE libraries not found in ${ANGLE_DIR}")
+  endif()
+
+  # Prefer ANGLE (Metal) — drop OpenGL if using ANGLE.
+  target_link_libraries(${PROJECT_NAME}
+    PRIVATE
+      raylib imgui rlImGui
+      ${COCOA_LIBRARY} ${IOKIT_LIBRARY} ${CORE_FOUNDATION_LIBRARY} ${CORE_VIDEO_LIBRARY}
+      ${ANGLE_GLESv2_DLL} ${ANGLE_EGL_DLL}
+  )
+
+  # Runtime: copy ANGLE dylibs next to the app
+  file(COPY "${ANGLE_DIR}/" DESTINATION "${CMAKE_BINARY_DIR}")
+elseif (WIN32)
+    if(MINGW)
+        set(MINGW32_LIBRARY mingw32 "-mwindows" CACHE STRING "link flags for MinGW")
+    endif()
+
+    if(MSVC)
+      add_definitions(/MP)
+    endif()
+
+    # Define PROJECT_SOURCES as a list of all source files
+
+    target_include_directories(${PROJECT_NAME} PRIVATE ${PROJECT_INCLUDE} )
+
+    find_library(ANGLE_GLESv2_DLL libGLESv2.dll.lib PATHS ${ANGLE_LIB_DIR})
+    if(NOT ANGLE_GLESv2_DLL)
+        message(FATAL_ERROR "ANGLE_GLESv2_DLL library not found")
+    else()
+        message(STATUS "Found ANGLE_GLESv2_DLL: ${ANGLE_GLESv2_DLL}")
+    endif()
+
+    find_library(ANGLE_EGL_DLL libEGL.dll.lib PATHS ${ANGLE_LIB_DIR})
+    if(NOT ANGLE_EGL_DLL)
+        message(FATAL_ERROR "ANGLE_EGL_DLL library not found")
+    else()
+        message(STATUS "Found ANGLE_EGL_DLL: ${ANGLE_EGL_DLL}")
+    endif()
+
+    target_link_libraries(${PROJECT_NAME} PRIVATE raylib imgui rlImGui ${ANGLE_GLESv2_DLL} ${ANGLE_EGL_DLL})
+
+    # Copy the Win64 Angle libraries to the build directory
+    if (MSVC)
+        file(COPY "${ANGLE_BIN_DIR}/" DESTINATION "${CMAKE_BINARY_DIR}/${CMAKE_BUILD_TYPE}")
+    else()
+        file(COPY "${ANGLE_BIN_DIR}/" DESTINATION "${CMAKE_BINARY_DIR}")
+    endif()
+endif()
+
+# Setting ASSETS_PATH
+if (CMAKE_BUILD_TYPE MATCHES "Debug")
+    SET(CMAKE_CXX_FLAGS  "${CMAKE_CXX_FLAGS} -O0 -DDEBUG")
+
+    # Set the asset path macro to the absolute path on the dev machine
+    target_compile_definitions(${PROJECT_NAME} PUBLIC ASSETS_PATH="${CMAKE_CURRENT_SOURCE_DIR}/assets/")
+else()
+    # Set the asset path macro in release mode to a relative path that assumes the assets folder is in the same directory as the game executable
+    target_compile_definitions(${PROJECT_NAME} PUBLIC ASSETS_PATH="./assets/")
+endif()
+
+
+if (MSVC)
+    set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT ${PROJECT_NAME})
+    set_property(TARGET ${PROJECT_NAME} PROPERTY VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    # Ensure that hot-reload is enabled for VS
+    # set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} /ZI")
+    # set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} /SAFESEH:NO")
+    # set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} /SAFESEH:NO")
+
+    # Define static assets to be copied to the build directory
+    file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/assets/" DESTINATION "${CMAKE_BINARY_DIR}/${CMAKE_BUILD_TYPE}/assets")
+else()
+    # Define static assets to be copied to the build directory
+    file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/assets/" DESTINATION "${CMAKE_BINARY_DIR}/assets")
+endif()
+
+if (${PLATFORM} STREQUAL "Web")
+  set(CMAKE_EXECUTABLE_SUFFIX ".html")
+  set_target_properties(${PROJECT_NAME} PROPERTIES SUFFIX ".html")
+  target_link_libraries(${PROJECT_NAME} PRIVATE raylib imgui rlImGui)
+  target_include_directories(${PROJECT_NAME} PRIVATE ${PROJECT_INCLUDE})
+  set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Os")
+
+  # WebGL2 + ES3 (optional but recommended)
+  set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} \
+    -s ASSERTIONS=1 -s WASM=1 -s ALLOW_MEMORY_GROWTH=1 \
+    -s MIN_WEBGL_VERSION=2 -s MAX_WEBGL_VERSION=2 -s FULL_ES3=1 \
+    --shell-file ${CMAKE_CURRENT_SOURCE_DIR}/src/minshell.html")
+
+  # Only preload if assets exist (and non-empty)
+  file(GLOB_RECURSE WEB_ASSETS "${CMAKE_CURRENT_SOURCE_DIR}/assets/*")
+  list(LENGTH WEB_ASSETS WEB_ASSET_COUNT)
+  if (WEB_ASSET_COUNT GREATER 0)
+    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} --preload-file assets/ -s FORCE_FILESYSTEM=1")
+    target_compile_definitions(${PROJECT_NAME} PUBLIC ASSETS_PATH=\"/assets/\")
+  endif()
+endif()
+
+target_sources(${PROJECT_NAME} PRIVATE ${PROJECT_SOURCES})
+
+# Add your sources to the target
+file(GLOB_RECURSE SRC_FILES CONFIGURE_DEPENDS src/*.c src/*.cpp src/*.h src/*.hpp )
+target_sources(${PROJECT_NAME} PRIVATE ${SRC_FILES})
+
+foreach(FILE ${SRC_FILES})
+    file(RELATIVE_PATH REL_PATH "${CMAKE_SOURCE_DIR}/src" "${FILE}")
+    get_filename_component(GROUP_NAME "${REL_PATH}" DIRECTORY)
+    string(REPLACE "/" "\\" GROUP_NAME "${GROUP_NAME}")
+    source_group("${GROUP_NAME}" FILES "${FILE}")
+endforeach()
+
+target_include_directories(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/external/entt")
+
+
